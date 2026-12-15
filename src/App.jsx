@@ -68,7 +68,7 @@ export default function App() {
           <span className="pill">DevQuiz v1.0</span>
           <span className="pill pill-accent">CI/CD Verified</span>
         </div>
-        <h1>Developer Knowledge Quiz with CI/CD</h1>
+        <h1>Developer Knowledge Quiz</h1>
         <p className="subtitle">
           Test your fundamentals across JavaScript, Git &amp; CI/CD, Web/HTTP, and DevOps.
         </p>
