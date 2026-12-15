@@ -14,6 +14,11 @@ dist-ssr
 # Vercel
 .vercel
 
+# JMeter reports
+jmeter-report/
+jmeter-results.jtl
+jmeter.log
+
 # Editor / OS
 .vscode/*
 !.vscode/extensions.json

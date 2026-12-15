@@ -9,6 +9,7 @@ on:
 env:
   VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
   VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+  LIVE_HOST: dev-quiz-jet.vercel.app
 
 jobs:
   deploy:
@@ -41,3 +42,92 @@ jobs:
 
       - name: Deploy project artifacts to Vercel
         run: vercel deploy --prebuilt --prod --token=${{ secrets.VERCEL_TOKEN }}
+
+  load-test:
+    name: JMeter Load Test
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Cache Apache JMeter
+        id: cache-jmeter
+        uses: actions/cache@v4
+        with:
+          path: ~/apache-jmeter-5.6.3
+          key: jmeter-5.6.3-linux
+
+      - name: Install Apache JMeter 5.6.3
+        run: |
+          if [ ! -d "$HOME/apache-jmeter-5.6.3" ]; then
+            curl -fsSL https://archive.apache.org/dist/jmeter/binaries/apache-jmeter-5.6.3.tgz -o /tmp/jmeter.tgz
+            tar -xzf /tmp/jmeter.tgz -C "$HOME"
+            rm /tmp/jmeter.tgz
+          fi
+          echo "$HOME/apache-jmeter-5.6.3/bin" >> "$GITHUB_PATH"
+
+      - name: Wait for Vercel alias propagation
+        run: sleep 5
+
+      - name: Run JMeter load test against live Vercel site
+        run: |
+          mkdir -p jmeter-report
+          rm -rf jmeter-report/* jmeter-results.jtl
+          jmeter -n \
+            -t load-tests/dev-quiz-load.jmx \
+            -JHOST="${{ env.LIVE_HOST }}" \
+            -JPORT=443 \
+            -JPROTOCOL=https \
+            -JTHREADS=10 \
+            -JRAMP_UP=5 \
+            -JLOOPS=3 \
+            -l jmeter-results.jtl \
+            -e -o jmeter-report
+
+      - name: Summarize load meter metrics & check thresholds
+        run: |
+          python3 - <<'EOF'
+          import json, os, sys
+
+          with open("jmeter-report/statistics.json", "r", encoding="utf-8") as f:
+              stats = json.load(f)
+
+          total = stats["Total"]
+          summary = (
+              "### JMeter Load Meter Summary\n\n"
+              f"- **Target:** `https://{os.environ['LIVE_HOST']}/`\n"
+              f"- **Samples:** {total['sampleCount']}\n"
+              f"- **Errors:** {total['errorCount']} ({total['errorPct']:.2f}%)\n"
+              f"- **Avg Latency:** {total['meanResTime']:.2f} ms\n"
+              f"- **Min / Max Latency:** {total['minResTime']:.2f} ms / {total['maxResTime']:.2f} ms\n"
+              f"- **P90 / P95 Latency:** {total['pct1ResTime']:.2f} ms / {total['pct2ResTime']:.2f} ms\n"
+              f"- **Throughput:** {total['throughput']:.2f} req/sec\n"
+          )
+
+          print(summary)
+          summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_file:
+              with open(summary_file, "a", encoding="utf-8") as sf:
+                  sf.write(summary)
+
+          if total["sampleCount"] == 0 or total["errorPct"] > 5.0:
+              print("Load test threshold failed!", file=sys.stderr)
+              sys.exit(1)
+          EOF
+
+      - name: Upload JMeter HTML report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jmeter-load-report
+          path: |
+            jmeter-report/
+            jmeter-results.jtl
+          retention-days: 14
